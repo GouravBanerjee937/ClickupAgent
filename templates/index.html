@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ClickUp Agent</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 24px; color: #222; background: #fafafa; }
+    h1 { margin: 0 0 8px; }
+    .toolbar { margin-bottom: 16px; display: flex; gap: 12px; align-items: center; }
+    button { background: #7b68ee; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .meta { color: #666; font-size: 13px; }
+    .space { background: white; border: 1px solid #e2e2e2; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .space-name { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+    .folder { margin: 8px 0 8px 12px; }
+    .folder-name { font-weight: 600; color: #444; }
+    .list { margin: 6px 0 6px 12px; }
+    .list-name { font-weight: 500; color: #555; margin: 6px 0; }
+    ul.tasks { list-style: none; padding-left: 16px; margin: 4px 0; }
+    li.task { padding: 4px 0; border-left: 2px solid #eee; padding-left: 10px; margin: 3px 0; }
+    .task-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .task-name { flex: 1; min-width: 200px; }
+    .task-name a { color: #222; text-decoration: none; }
+    .task-name a:hover { text-decoration: underline; }
+    .status { font-size: 11px; padding: 2px 8px; border-radius: 10px; color: white; text-transform: uppercase; font-weight: 600; }
+    .assignees { font-size: 12px; color: #555; }
+    .due { font-size: 12px; color: #c0392b; }
+    .due.ok { color: #27ae60; }
+    .task-detail { margin: 6px 0 6px 10px; padding: 6px 10px; background: #f7f7fb; border-radius: 4px; font-size: 13px; }
+    .task-detail h4 { margin: 4px 0 4px; font-size: 12px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; }
+    .desc { white-space: pre-wrap; color: #444; }
+    .action-item { display: flex; gap: 6px; align-items: flex-start; padding: 2px 0; }
+    .action-item.done { text-decoration: line-through; color: #888; }
+    .comment { padding: 6px 0; border-top: 1px dashed #ddd; }
+    .comment:first-child { border-top: none; }
+    .comment-meta { font-size: 11px; color: #666; margin-bottom: 2px; }
+    .comment-user { font-weight: 600; color: #444; }
+    .comment-text { white-space: pre-wrap; color: #333; }
+    .toggle { cursor: pointer; color: #7b68ee; font-size: 12px; user-select: none; }
+    .empty { color: #999; font-style: italic; font-size: 13px; }
+    .tabs { display: flex; gap: 4px; border-bottom: 2px solid #e2e2e2; margin-bottom: 16px; }
+    .tab { padding: 8px 16px; cursor: pointer; border-radius: 6px 6px 0 0; background: #ececec; color: #555; user-select: none; }
+    .tab.active { background: #7b68ee; color: white; }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .summary { background: white; border: 1px solid #e2e2e2; border-radius: 8px; padding: 24px; }
+    .summary h1, .summary h2, .summary h3, .summary h4 { color: #222; }
+    .summary table { border-collapse: collapse; margin: 8px 0; width: 100%; }
+    .summary th, .summary td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; font-size: 13px; }
+    .summary th { background: #f4f4f8; }
+    .summary hr { margin: 24px 0; border: none; border-top: 2px dashed #ccc; }
+    .filter { background: white; border: 1px solid #e2e2e2; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+    .filter label { font-size: 13px; font-weight: 600; color: #444; display: block; margin-bottom: 6px; }
+    .filter select { width: 100%; min-height: 120px; padding: 6px; font-size: 13px; border: 1px solid #ccc; border-radius: 4px; }
+    .filter .hint { font-size: 11px; color: #888; margin-top: 4px; }
+    .error { background: #fee; color: #900; padding: 12px; border-radius: 6px; }
+    .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #ddd; border-top-color: #7b68ee; border-radius: 50%; animation: spin 0.7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <h1>ClickUp Agent</h1>
+  <div class="meta">Workspace ID: {{ team_id }}</div>
+  <div class="toolbar">
+    <button id="refresh">Fetch from ClickUp</button>
+    <button id="summarize">Generate Summary (LLM)</button>
+    <button id="download" disabled>⬇ Download .md</button>
+    <span id="status" class="meta"></span>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" data-pane="tree-pane">Workspace Tree</div>
+    <div class="tab" data-pane="summary-pane">Summary of Projects</div>
+    <div class="tab" data-pane="members-pane">Members Tracking</div>
+  </div>
+
+  <div id="tree-pane" class="pane active">
+    <div id="result"></div>
+  </div>
+
+  <div id="summary-pane" class="pane">
+    <div class="filter">
+      <label>Filter projects (Cmd/Ctrl-click to multi-select; leave empty for all):</label>
+      <select id="project-filter" multiple></select>
+      <div class="hint">List populates after you click "Fetch from ClickUp".</div>
+    </div>
+    <div id="summary" class="summary"><div class="empty">Click "Generate Summary (LLM)" to build a report. Requires OPENAI_API_KEY env var.</div></div>
+  </div>
+
+  <div id="members-pane" class="pane">
+    <div class="toolbar">
+      <button id="members-btn">Generate Members Tracking</button>
+      <button id="members-dl" disabled>⬇ Download .md</button>
+    </div>
+    <div id="members" class="summary"><div class="empty">Click "Generate Members Tracking" to see what each member did yesterday.</div></div>
+  </div>
+
+<script>
+const today = new Date(); today.setHours(0,0,0,0);
+
+function statusBadge(s, color) {
+  if (!s) return '';
+  return `<span class="status" style="background:${color || '#999'}">${s}</span>`;
+}
+
+function dueBadge(d) {
+  if (!d) return '';
+  const due = new Date(d);
+  const cls = due >= today ? 'ok' : '';
+  return `<span class="due ${cls}">due ${d}</span>`;
+}
+
+function renderActionItems(items) {
+  if (!items || !items.length) return '';
+  const rows = items.map(i => `
+    <div class="action-item ${i.resolved ? 'done' : ''}">
+      <span>${i.resolved ? '☑' : '☐'}</span>
+      <span>${escapeHtml(i.name || '')}${i.assignee ? ` <span class="meta">— @${escapeHtml(i.assignee)}</span>` : ''}</span>
+    </div>
+  `).join('');
+  return `<div class="task-detail"><h4>Action items (${items.length})</h4>${rows}</div>`;
+}
+
+function renderComments(comments) {
+  if (!comments || !comments.length) return '';
+  const rows = comments.map(c => `
+    <div class="comment">
+      <div class="comment-meta"><span class="comment-user">${escapeHtml(c.user || 'unknown')}</span> · ${escapeHtml(c.date || '')}${c.resolved ? ' · ✓ resolved' : ''}</div>
+      <div class="comment-text">${escapeHtml(c.text || '')}</div>
+    </div>
+  `).join('');
+  return `<div class="task-detail"><h4>Activity / Comments (${comments.length})</h4>${rows}</div>`;
+}
+
+function renderDescription(desc) {
+  if (!desc || !desc.trim()) return '';
+  return `<div class="task-detail"><h4>Description</h4><div class="desc">${escapeHtml(desc)}</div></div>`;
+}
+
+function renderTask(t) {
+  const assignees = t.assignees && t.assignees.length ? `<span class="assignees">@${t.assignees.join(', @')}</span>` : '';
+  const subs = (t.subtasks || []).map(renderTask).join('');
+  const hasDetails = (t.description && t.description.trim()) || (t.action_items && t.action_items.length) || (t.comments && t.comments.length);
+  const detailsId = `d-${t.id}`;
+  const detailsBlock = hasDetails ? `
+    <div id="${detailsId}" style="display:none">
+      ${renderDescription(t.description)}
+      ${renderActionItems(t.action_items)}
+      ${renderComments(t.comments)}
+    </div>
+    <span class="toggle" onclick="(function(el){var d=document.getElementById('${detailsId}');var open=d.style.display==='none';d.style.display=open?'block':'none';el.textContent=open?'▾ hide details':'▸ show details ('+${(t.action_items||[]).length}+' items, '+${(t.comments||[]).length}+' comments)'})(this)">▸ show details (${(t.action_items||[]).length} items, ${(t.comments||[]).length} comments)</span>
+  ` : '';
+  return `
+    <li class="task">
+      <div class="task-row">
+        <span class="task-name"><a href="${t.url}" target="_blank">${escapeHtml(t.name || '(untitled)')}</a></span>
+        ${statusBadge(t.status, t.status_color)}
+        ${assignees}
+        ${dueBadge(t.due_date)}
+      </div>
+      ${detailsBlock}
+      ${subs ? `<ul class="tasks">${subs}</ul>` : ''}
+    </li>`;
+}
+
+function renderList(l) {
+  const tasks = (l.tasks || []).map(renderTask).join('');
+  return `
+    <div class="list">
+      <div class="list-name">📋 ${escapeHtml(l.name)} <span class="meta">(${(l.tasks||[]).length} top-level)</span></div>
+      ${tasks ? `<ul class="tasks">${tasks}</ul>` : '<div class="empty">No tasks</div>'}
+    </div>`;
+}
+
+function renderSpace(s) {
+  const folders = (s.folders || []).map(f => `
+    <div class="folder">
+      <div class="folder-name">📁 ${escapeHtml(f.name)}</div>
+      ${(f.lists || []).map(renderList).join('')}
+    </div>
+  `).join('');
+  const lists = (s.lists || []).map(renderList).join('');
+  return `
+    <div class="space">
+      <div class="space-name">🌐 ${escapeHtml(s.name)}</div>
+      ${folders}
+      ${lists}
+      ${!folders && !lists ? '<div class="empty">Empty space</div>' : ''}
+    </div>`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function loadProjects() {
+  try {
+    const r = await fetch('/api/projects');
+    const data = await r.json();
+    if (!data.ok) return;
+    const sel = document.getElementById('project-filter');
+    sel.innerHTML = data.projects.map(p =>
+      `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${p.task_count})</option>`
+    ).join('');
+  } catch (e) { /* ignore */ }
+}
+
+async function refresh() {
+  const btn = document.getElementById('refresh');
+  const status = document.getElementById('status');
+  const result = document.getElementById('result');
+  btn.disabled = true;
+  status.innerHTML = '<span class="spinner"></span> Fetching… (this can take 30-60s for large workspaces)';
+  result.innerHTML = '';
+  try {
+    const r = await fetch('/api/tree');
+    const data = await r.json();
+    if (!data.ok) {
+      result.innerHTML = `<div class="error">${escapeHtml(data.error)}</div>`;
+    } else {
+      result.innerHTML = data.tree.map(renderSpace).join('');
+      status.textContent = `Fetched at ${data.fetched_at}`;
+      loadProjects();
+    }
+  } catch (e) {
+    result.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById('refresh').addEventListener('click', refresh);
+
+// Tabs
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById(tab.dataset.pane).classList.add('active');
+  });
+});
+
+// Minimal markdown -> HTML (headings, tables, bold, lists, hr)
+function mdToHtml(md) {
+  const lines = md.split('\n');
+  let html = '';
+  let inTable = false;
+  let inList = false;
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    const tableMatch = line.match(/^\|(.+)\|\s*$/);
+    if (tableMatch) {
+      const cells = tableMatch[1].split('|').map(c => c.trim());
+      if (/^[-:\s|]+$/.test(line)) continue;
+      if (!inTable) { html += '<table>'; inTable = true; }
+      const tag = (i + 1 < lines.length && /^[\s|:-]+$/.test(lines[i+1])) ? 'th' : 'td';
+      html += '<tr>' + cells.map(c => `<${tag}>${escapeHtml(c)}</${tag}>`).join('') + '</tr>';
+      continue;
+    } else if (inTable) { html += '</table>'; inTable = false; }
+
+    if (/^\s*-\s+/.test(line)) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += '<li>' + inlineMd(line.replace(/^\s*-\s+/, '')) + '</li>';
+      continue;
+    } else if (inList) { html += '</ul>'; inList = false; }
+
+    if (line.startsWith('#### ')) html += '<h4>' + escapeHtml(line.slice(5)) + '</h4>';
+    else if (line.startsWith('### ')) html += '<h3>' + escapeHtml(line.slice(4)) + '</h3>';
+    else if (line.startsWith('## ')) html += '<h2>' + escapeHtml(line.slice(3)) + '</h2>';
+    else if (line.startsWith('# ')) html += '<h1>' + escapeHtml(line.slice(2)) + '</h1>';
+    else if (line.trim() === '---') html += '<hr>';
+    else if (line.trim()) html += '<p>' + inlineMd(line) + '</p>';
+  }
+  if (inTable) html += '</table>';
+  if (inList) html += '</ul>';
+  return html;
+}
+function inlineMd(s) {
+  return escapeHtml(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+}
+
+let lastSummaryMd = '';
+
+async function summarize() {
+  const btn = document.getElementById('summarize');
+  const dl = document.getElementById('download');
+  const status = document.getElementById('status');
+  const out = document.getElementById('summary');
+  // Switch to summary tab
+  document.querySelector('.tab[data-pane="summary-pane"]').click();
+  btn.disabled = true;
+  dl.disabled = true;
+  status.innerHTML = '<span class="spinner"></span> Calling ChatGPT… (this can take a few minutes)';
+  out.innerHTML = '<div class="empty">Generating…</div>';
+  try {
+    const sel = document.getElementById('project-filter');
+    const ids = Array.from(sel.selectedOptions).map(o => o.value);
+    const qs = ids.length ? `?projects=${encodeURIComponent(ids.join(','))}` : '';
+    const r = await fetch('/api/summary' + qs);
+    const data = await r.json();
+    if (!data.ok) {
+      out.innerHTML = `<div class="error">${escapeHtml(data.error)}</div>`;
+    } else {
+      lastSummaryMd = data.markdown;
+      out.innerHTML = mdToHtml(data.markdown);
+      dl.disabled = false;
+      status.textContent = `Summary generated at ${data.fetched_at}`;
+    }
+  } catch (e) {
+    out.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function downloadMd() {
+  if (!lastSummaryMd) return;
+  const blob = new Blob([lastSummaryMd], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `clickup-summary-${new Date().toISOString().slice(0,10)}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('summarize').addEventListener('click', summarize);
+document.getElementById('download').addEventListener('click', downloadMd);
+
+let lastMembersMd = '';
+
+async function loadMembers() {
+  const btn = document.getElementById('members-btn');
+  const dl = document.getElementById('members-dl');
+  const out = document.getElementById('members');
+  btn.disabled = true;
+  dl.disabled = true;
+  out.innerHTML = '<div class="empty"><span class="spinner"></span> Generating members tracking…</div>';
+  try {
+    const r = await fetch('/api/members');
+    const data = await r.json();
+    if (!data.ok) {
+      out.innerHTML = `<div class="error">${escapeHtml(data.error)}</div>`;
+    } else {
+      lastMembersMd = data.markdown;
+      out.innerHTML = mdToHtml(data.markdown);
+      dl.disabled = false;
+    }
+  } catch (e) {
+    out.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function downloadMembersMd() {
+  if (!lastMembersMd) return;
+  const blob = new Blob([lastMembersMd], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `clickup-members-${new Date().toISOString().slice(0,10)}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('members-btn').addEventListener('click', loadMembers);
+document.getElementById('members-dl').addEventListener('click', downloadMembersMd);
+</script>
+</body>
+</html>
